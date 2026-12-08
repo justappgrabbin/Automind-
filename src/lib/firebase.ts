@@ -27,10 +27,44 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import type { AutoMindRun, GasAppEntry, SelfUiConfig } from '../types/linuxvm';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-6390a7f5-471f-4256-95d1-0f96703e7832';
+export const db = getFirestore(app, firestoreDatabaseId);
 export const auth = getAuth(app);
+
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.activity',
+  'https://www.googleapis.com/auth/drive.activity.readonly',
+  'https://www.googleapis.com/auth/drive.appdata',
+  'https://www.googleapis.com/auth/drive.apps.readonly',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.install',
+  'https://www.googleapis.com/auth/drive.meet.readonly',
+  'https://www.googleapis.com/auth/drive.metadata',
+  'https://www.googleapis.com/auth/drive.metadata.readonly',
+  'https://www.googleapis.com/auth/drive.photos.readonly',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/drive.scripts',
+] as const;
+
 const googleProvider = new GoogleAuthProvider();
+for (const scope of WORKSPACE_SCOPES) {
+  googleProvider.addScope(scope);
+}
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Cache Google Workspace OAuth access token strictly in memory (never localStorage/sessionStorage)
+let cachedGoogleAccessToken: string | null = null;
+
+export function getGoogleAccessToken(): string | null {
+  return cachedGoogleAccessToken;
+}
+
+export function clearGoogleAccessToken(): void {
+  cachedGoogleAccessToken = null;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -95,13 +129,19 @@ async function testConnection() {
 }
 void testConnection();
 
-export async function signInWithGooglePopup(): Promise<User> {
+export async function signInWithGooglePopup(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
   const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  cachedGoogleAccessToken = credential?.accessToken || null;
   await ensureUserProfile(result.user);
-  return result.user;
+  return { user: result.user, accessToken: cachedGoogleAccessToken };
 }
 
 export async function signOutUser(): Promise<void> {
+  cachedGoogleAccessToken = null;
   await signOut(auth);
 }
 

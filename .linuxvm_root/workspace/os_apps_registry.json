@@ -1,0 +1,50 @@
+[
+  {
+    "id": "app_snake-arcade",
+    "slug": "snake-arcade",
+    "name": "Snake Arcade",
+    "description": "Classic arcade Snake with swipe gestures and mobile D-pad controls.",
+    "category": "game",
+    "icon": "gamepad",
+    "accentColor": "#10b981",
+    "entryType": "web",
+    "serveUrl": "/serve/apps/snake-arcade/index.html",
+    "workspacePath": "/workspace/www/apps/snake-arcade/index.html",
+    "mountedOnHome": true,
+    "hasWebBundle": true,
+    "createdAt": "2026-12-08T13:19:28.787Z",
+    "updatedAt": "2026-12-08T13:19:28.787Z"
+  },
+  {
+    "id": "app_2048",
+    "slug": "2048",
+    "name": "2048",
+    "description": "Touch-swipe & keyboard tile puzzle running natively inside LinuxVM.",
+    "category": "game",
+    "icon": "grid",
+    "accentColor": "#3b82f6",
+    "entryType": "web",
+    "serveUrl": "/serve/apps/2048/index.html",
+    "workspacePath": "/workspace/www/apps/2048/index.html",
+    "mountedOnHome": true,
+    "hasWebBundle": true,
+    "createdAt": "2026-12-08T13:19:28.748Z",
+    "updatedAt": "2026-12-08T13:19:28.748Z"
+  },
+  {
+    "id": "app_markdown-notebook",
+    "slug": "markdown-notebook",
+    "name": "Notebook Pad",
+    "description": "Clean mobile-first Markdown scratchpad with live split preview.",
+    "category": "app",
+    "icon": "book",
+    "accentColor": "#0ea5e9",
+    "entryType": "web",
+    "serveUrl": "/serve/apps/markdown-notebook/index.html",
+    "workspacePath": "/workspace/www/apps/markdown-notebook/index.html",
+    "mountedOnHome": true,
+    "hasWebBundle": true,
+    "createdAt": "2026-12-08T13:19:28.752Z",
+    "updatedAt": "2026-12-08T13:19:28.752Z"
+  }
+]

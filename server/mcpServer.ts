@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { McpLogEntry } from '../src/types/linuxvm.ts';
 import { navigateBrowserUrl } from './browserEngine.ts';
+import { listInstalledOsApps, selfBuildOsApp } from './osAppsEngine.ts';
 import {
   executeVmCommand,
   getVmQuota,
@@ -197,6 +198,23 @@ export const MCP_TOOLS = [
       required: ['url'],
     },
   },
+  {
+    name: 'os_list_apps',
+    description: 'List all installed LinuxVM OS apps, games, Paper-to-Code demos, and GitHub apps mounted on the Home Screen.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'os_self_build_app',
+    description: 'Self-build a complete mobile-first HTML5 app or game from a prompt, serve it at /serve/apps/<slug>/index.html, and mount it on the OS Home Screen.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Description of the app or game to build' },
+        name: { type: 'string', description: 'Optional display name for the Home Screen tile' },
+      },
+      required: ['prompt'],
+    },
+  },
 ];
 
 export async function invokeMcpTool(
@@ -309,6 +327,20 @@ export async function invokeMcpTool(
         readerText: page.readerText.slice(0, 6000),
         links: page.links.slice(0, 25),
       };
+    }
+    case 'os_list_apps': {
+      return { apps: listInstalledOsApps() };
+    }
+    case 'os_self_build_app': {
+      const prompt = typeof args.prompt === 'string' ? args.prompt : '';
+      const name = typeof args.name === 'string' ? args.name : undefined;
+      if (!prompt.trim()) throw new Error('os_self_build_app requires a prompt.');
+      return await selfBuildOsApp({
+        prompt,
+        name,
+        provider: 'gemini',
+        model: 'gemini-4-hydrogen',
+      });
     }
     default:
       throw new Error(`Unknown MCP tool: ${toolName}`);

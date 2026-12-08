@@ -1,10 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Download, LogOut, Menu, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Download,
+  Eye,
+  FlaskConical,
+  FolderOpen,
+  Home,
+  Menu,
+  Settings,
+  Store,
+  X,
+} from 'lucide-react';
 import { AiHubTab } from './components/AiHubTab';
+import { AppPreviewTab } from './components/AppPreviewTab';
+import { AppStoreBuilderTab } from './components/AppStoreBuilderTab';
 import { BrowserTab } from './components/BrowserTab';
+import { DrivePickerTab } from './components/DrivePickerTab';
 import { GasRegistryTab } from './components/GasRegistryTab';
+import { HomeScreenTab, type OsDestination } from './components/HomeScreenTab';
 import { McpGitHubTab } from './components/McpGitHubTab';
+import { PaperToCodeTab } from './components/PaperToCodeTab';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { SettingsModal } from './components/SettingsModal';
 import { StudioTab } from './components/StudioTab';
 import { TerminalTab, type TerminalEntry } from './components/TerminalTab';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
@@ -16,6 +34,7 @@ import {
   execVmCommand,
   exportWorkspaceBundleApi,
   fetchMcpConfig,
+  fetchOsAppsApi,
   fetchVmStatus,
   getSessionTokenSync,
   importWorkspaceBundleApi,
@@ -27,15 +46,20 @@ import {
   rotateMcpTokenApi,
   runAutoMindApi,
   saveSelfUiApi,
+  selfBuildOsAppApi,
   syncGasAppsToVmApi,
+  toggleOsAppMountApi,
+  uninstallOsAppApi,
   writeVmFileApi,
   type McpConfigPayload,
   type ServedPageInfo,
 } from './lib/api';
 import {
   auth,
+  clearGoogleAccessToken,
   deleteCloudGasApp,
   ensureUserProfile,
+  getGoogleAccessToken,
   listCloudAutoMindRuns,
   listCloudGasApps,
   loadCloudStudioSnapshot,
@@ -48,25 +72,43 @@ import {
 } from './lib/firebase';
 import type {
   AiProviderId,
+  CatalogAppItem,
   GasAppEntry,
   GasAppStatus,
   GasStateSpace,
   GitHubSyncConfig,
+  InstalledOsApp,
   SelfUiConfig,
   StudioAction,
   VmFsNode,
   VmQuota,
 } from './types/linuxvm';
 
-type ActiveTab = 'studio' | 'terminal' | 'browser' | 'ai' | 'platform';
-
-const NAV_TABS: Array<{ id: ActiveTab; label: string }> = [
-  { id: 'studio', label: 'Studio' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'browser', label: 'Browser' },
-  { id: 'ai', label: 'AI Agents' },
-  { id: 'platform', label: 'GAS & MCP' },
+const PRIMARY_NAV: Array<{
+  id: OsDestination;
+  label: string;
+  mobileLabel: string;
+  icon: React.ReactNode;
+}> = [
+  { id: 'home', label: 'Home', mobileLabel: 'Home', icon: <Home className="w-5 h-5" /> },
+  { id: 'preview', label: 'Preview', mobileLabel: 'Preview', icon: <Eye className="w-5 h-5" /> },
+  {
+    id: 'paper',
+    label: 'Paper→Code',
+    mobileLabel: 'Paper',
+    icon: <FlaskConical className="w-5 h-5" />,
+  },
+  { id: 'apps', label: 'Apps', mobileLabel: 'Apps', icon: <Store className="w-5 h-5" /> },
+  { id: 'drive', label: 'Drive', mobileLabel: 'Drive', icon: <FolderOpen className="w-5 h-5" /> },
 ];
+
+const SECONDARY_LABELS: Partial<Record<OsDestination, string>> = {
+  terminal: 'Linux Shell & Editor',
+  browser: 'LinuxVM Browser',
+  studio: 'Live Studio UI',
+  ai: 'AutoMind AI Agents',
+  platform: 'GAS Registry & MCP',
+};
 
 const INITIAL_SELF_UI: SelfUiConfig = {
   schemaVersion: '1.0.0',
@@ -81,23 +123,34 @@ const INITIAL_SELF_UI: SelfUiConfig = {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('studio');
+  const [activeTab, setActiveTab] = useState<OsDestination>('home');
   const [platformSubTab, setPlatformSubTab] = useState<'gas' | 'mcp'>('gas');
+  const [storeSubMode, setStoreSubMode] = useState<'store' | 'builder' | 'github'>('store');
+  const [selectedPreviewAppId, setSelectedPreviewAppId] = useState<string | null>(null);
+  const [selectedGitHubAppId, setSelectedGitHubAppId] = useState<string | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoMindDraftGoal, setAutoMindDraftGoal] = useState<string | null>(null);
+  const [externalPaperDraft, setExternalPaperDraft] = useState<{
+    title: string;
+    text: string;
+  } | null>(null);
 
-  // Auth state
+  // Auth & Google Workspace OAuth access token (strictly in memory)
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // VM & Workspace state
+  // VM, Workspace & OS Apps state
   const [quota, setQuota] = useState<VmQuota | null>(null);
   const [tree, setTree] = useState<VmFsNode[]>([]);
   const [selfUi, setSelfUi] = useState<SelfUiConfig>(INITIAL_SELF_UI);
   const [gasApps, setGasApps] = useState<GasAppEntry[]>([]);
   const [gasStateSpace, setGasStateSpace] = useState<GasStateSpace | null>(null);
   const [servedPages, setServedPages] = useState<ServedPageInfo[]>([]);
+  const [installedApps, setInstalledApps] = useState<InstalledOsApp[]>([]);
+  const [appCatalog, setAppCatalog] = useState<CatalogAppItem[]>([]);
   const [bootError, setBootError] = useState<string | null>(null);
 
   // Terminal & File Editor state
@@ -137,13 +190,15 @@ export default function App() {
 
   const refreshVmState = useCallback(async () => {
     try {
-      const data = await fetchVmStatus();
-      setQuota(data.quota);
-      setTree(data.tree);
-      setSelfUi(data.selfUi);
-      setGasApps(data.gasRegistry);
-      setGasStateSpace(data.gasStateSpace);
-      setServedPages(data.servedPages || []);
+      const [vmData, osData] = await Promise.all([fetchVmStatus(), fetchOsAppsApi()]);
+      setQuota(vmData.quota);
+      setTree(vmData.tree);
+      setSelfUi(vmData.selfUi);
+      setGasApps(vmData.gasRegistry);
+      setGasStateSpace(vmData.gasStateSpace);
+      setServedPages(vmData.servedPages || []);
+      setInstalledApps(osData.apps || []);
+      setAppCatalog(osData.catalog || []);
       setBootError(null);
     } catch (err) {
       setBootError(err instanceof Error ? err.message : 'Failed to load LinuxVM status.');
@@ -192,11 +247,32 @@ export default function App() {
     };
   }, [refreshVmState, refreshMcpConfig]);
 
-  // Firebase Auth listener & Cloud Sync hydration
+  // Escape key closes open drawers/overlays
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (mobileSidebarOpen) {
+        setMobileSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen, mobileSidebarOpen]);
+
+  // Firebase Auth listener (clears in-memory Google access token on sign-out)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      if (!nextUser) {
+        clearGoogleAccessToken();
+        setGoogleAccessToken(null);
+      } else {
+        const cached = getGoogleAccessToken();
+        if (cached) setGoogleAccessToken(cached);
+      }
     });
     return unsubscribe;
   }, []);
@@ -222,7 +298,6 @@ export default function App() {
       setQuota(synced.quota);
     }
     if (cloudStudio) {
-      // Preserve live VM config unless user explicitly restores or VM is untouched
       setSelfUi((prev) => (prev.updatedBy === 'system' ? cloudStudio : prev));
     }
   }, [user]);
@@ -266,20 +341,60 @@ export default function App() {
     return () => clearInterval(interval);
   }, [githubConfig.repo, githubConfig.branch, githubConfig.filePath, githubConfig.lastSyncedSha, githubToken]);
 
-  // Handlers
-  const handleSignIn = async () => {
+  // Auth handlers
+  const handleSignIn = async (): Promise<string | null> => {
     setAuthError(null);
     try {
-      await signInWithGooglePopup();
+      const { accessToken } = await signInWithGooglePopup();
+      setGoogleAccessToken(accessToken);
+      return accessToken;
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      return null;
     }
   };
 
   const handleSignOut = async () => {
     await signOutUser();
+    setGoogleAccessToken(null);
   };
 
+  // OS App handlers
+  const handleLaunchAppPreview = (app: InstalledOsApp) => {
+    setSelectedPreviewAppId(app.id);
+    setActiveTab('preview');
+  };
+
+  const handleQuickSelfBuild = async (prompt: string): Promise<InstalledOsApp> => {
+    const res = await selfBuildOsAppApi({
+      prompt,
+      provider: aiProvider,
+      model: aiModel,
+      userApiKey: userApiKey || undefined,
+    });
+    setInstalledApps(res.apps);
+    setQuota(res.quota);
+    setTree(res.tree);
+    await refreshVmState();
+    return res.app;
+  };
+
+  const handleToggleMount = async (appId: string, mounted: boolean) => {
+    const res = await toggleOsAppMountApi(appId, mounted);
+    setInstalledApps(res.apps);
+  };
+
+  const handleUninstallApp = async (appId: string) => {
+    const res = await uninstallOsAppApi(appId);
+    setInstalledApps(res.apps);
+    setQuota(res.quota);
+    setTree(res.tree);
+    if (selectedPreviewAppId === appId) {
+      setSelectedPreviewAppId(res.apps[0]?.id || null);
+    }
+  };
+
+  // File & Terminal handlers
   const handleSelectFile = async (filePath: string) => {
     try {
       const file = await readVmFileApi(filePath);
@@ -294,9 +409,7 @@ export default function App() {
   const handleSaveFile = async (filePath: string, content: string) => {
     const res = await writeVmFileApi(filePath, content);
     setQuota(res.quota);
-    if (res.selfUi) {
-      setSelfUi(res.selfUi);
-    }
+    if (res.selfUi) setSelfUi(res.selfUi);
     setActiveFile({ path: filePath, content, size: new Blob([content]).size });
     await refreshVmState();
   };
@@ -548,26 +661,27 @@ export default function App() {
   };
 
   const accentColor = selfUi.accentColor || '#3b82f6';
+  const secondaryViewLabel = SECONDARY_LABELS[activeTab];
 
   return (
     <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="h-14 shrink-0 border-b border-slate-800 bg-[#0F172A] px-4 lg:px-6 flex items-center justify-between gap-8 sticky top-0 z-30">
-        {/* Zone 1: Single text element wordmark (+ mobile menu trigger on <lg) */}
-        <div className="flex items-center gap-3 shrink-0">
+      {/* Strict 3-Zone Top Bar (48px mobile / 56px desktop) */}
+      <header className="h-12 md:h-14 shrink-0 border-b border-slate-800 bg-[#0F172A] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        {/* Zone 1: Brand Wordmark (+ mobile files drawer toggle) */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setMobileSidebarOpen((v) => !v)}
-            className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
-            aria-label="Toggle workspace sidebar"
+            className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center text-slate-400 hover:text-white rounded-lg"
+            aria-label="Toggle workspace files"
           >
             {mobileSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
           <a
-            href="#studio"
+            href="#home"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('studio');
+              setActiveTab('home');
             }}
             className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
@@ -575,9 +689,9 @@ export default function App() {
           </a>
         </div>
 
-        {/* Zone 2: 5 concise single-line navigation links */}
+        {/* Zone 2: 5 Concise Single-Line Desktop Navigation Links */}
         <nav className="hidden md:flex items-center gap-6 overflow-x-auto">
-          {NAV_TABS.map((tab) => {
+          {PRIMARY_NAV.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button
@@ -597,86 +711,47 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
+        {/* Zone 3: Settings Trigger (houses Google Sign-In & OS settings) */}
         <div className="shrink-0">
-          {user ? (
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title={`Signed in as ${user.email || user.displayName} — click to sign out`}
-              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <span className="max-w-[140px] truncate">
-                {user.displayName || user.email?.split('@')[0]}
-              </span>
-              <LogOut className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void handleSignIn()}
-              style={{ backgroundColor: accentColor }}
-              className="px-4 py-2 text-xs font-semibold text-white rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
-            >
-              Sign in with Google
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            aria-label="Open Settings"
+          >
+            <Settings className="w-4 h-4 text-slate-300 shrink-0" />
+            <span className="hidden sm:inline">Settings</span>
+          </button>
         </div>
       </header>
 
-      {/* Mobile Tab Strip (only below md) */}
-      <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-slate-800 bg-[#0F172A] overflow-x-auto">
-        {NAV_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-              activeTab === tab.id ? 'bg-slate-800 text-white' : 'text-slate-400'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <OfflineIndicator />
 
       {/* GitHub Update Notification Banner */}
       {githubConfig.hasUpdate && (
-        <div className="bg-[#172554] border-b border-blue-800 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-[#172554] border-b border-blue-800 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-blue-100 flex flex-wrap items-center gap-2">
             <span className="font-semibold">GitHub Update Available</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono">
               {githubConfig.repo} ({githubConfig.latestRemoteSha?.slice(0, 7)})
             </span>
-            {githubConfig.latestReleaseTag && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">{githubConfig.latestReleaseTag}</span>
-              </>
-            )}
-            {githubConfig.latestCommitMessage && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="truncate max-w-md">{githubConfig.latestCommitMessage}</span>
-              </>
-            )}
           </div>
           <button
             type="button"
             disabled={pullingBanner}
             onClick={() => void handlePullGitHub()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold bg-white text-slate-900 rounded-md hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{pullingBanner ? 'Pulling...' : 'Pull Latest Config'}</span>
+            <span>{pullingBanner ? 'Pulling...' : 'Pull Latest'}</span>
           </button>
         </div>
       )}
 
       {/* Auth / Boot Error Alert */}
       {(bootError || authError) && (
-        <div className="bg-red-950/60 border-b border-red-900 px-6 py-2 text-xs font-mono text-red-200 flex items-center justify-between">
+        <div className="bg-red-950/60 border-b border-red-900 px-4 sm:px-6 py-2 text-xs font-mono text-red-200 flex items-center justify-between">
           <span>{bootError || authError}</span>
           <button
             type="button"
@@ -691,7 +766,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Split Workspace: Left Virtual Filesystem Sidebar + Active View */}
+      {/* Main Split Workspace: Left Virtual Filesystem Sidebar + Active OS View */}
       <div className="flex-1 flex min-h-0 relative">
         {/* Desktop Sidebar */}
         <div className="hidden lg:flex">
@@ -708,7 +783,7 @@ export default function App() {
 
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
-          <div className="fixed inset-0 top-14 z-40 flex lg:hidden">
+          <div className="fixed inset-0 top-12 z-40 flex lg:hidden">
             <WorkspaceSidebar
               quota={quota}
               tree={tree}
@@ -727,9 +802,111 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Content Viewport */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-5 lg:p-8">
-          <div className="max-w-6xl mx-auto">
+        {/* Main Content Viewport (with bottom clearance for mobile thumb dock) */}
+        <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-5 lg:p-8 pb-20 md:pb-8">
+          <div className="max-w-6xl mx-auto space-y-4">
+            {/* Exit / Back-to-Home bar when inside secondary system modules */}
+            {secondaryViewLabel && (
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('home')}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#111827] border border-slate-800 hover:border-slate-600 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Exit to Home</span>
+                </button>
+                <span className="text-xs font-mono text-slate-400">{secondaryViewLabel}</span>
+              </div>
+            )}
+
+            {activeTab === 'home' && (
+              <HomeScreenTab
+                installedApps={installedApps}
+                quota={quota}
+                accentColor={accentColor}
+                aiProvider={aiProvider}
+                aiModel={aiModel}
+                onLaunchAppPreview={handleLaunchAppPreview}
+                onNavigate={(dest) => setActiveTab(dest)}
+                onQuickSelfBuild={handleQuickSelfBuild}
+              />
+            )}
+
+            {activeTab === 'preview' && (
+              <AppPreviewTab
+                installedApps={installedApps}
+                servedPages={servedPages}
+                selectedAppId={selectedPreviewAppId}
+                onSelectAppId={setSelectedPreviewAppId}
+                aiProvider={aiProvider}
+                aiModel={aiModel}
+                userApiKey={userApiKey}
+                accentColor={accentColor}
+                googleAccessToken={googleAccessToken}
+                onRequireGoogleSignIn={handleSignIn}
+                onToggleMount={handleToggleMount}
+                onUninstallApp={handleUninstallApp}
+                onOpenGitHubEditor={(app) => {
+                  setSelectedGitHubAppId(app.id);
+                  setStoreSubMode('github');
+                  setActiveTab('apps');
+                }}
+                onExitToHome={() => setActiveTab('home')}
+                onAppsUpdated={refreshVmState}
+              />
+            )}
+
+            {activeTab === 'paper' && (
+              <PaperToCodeTab
+                aiProvider={aiProvider}
+                aiModel={aiModel}
+                userApiKey={userApiKey}
+                accentColor={accentColor}
+                googleAccessToken={googleAccessToken}
+                externalPaperDraft={externalPaperDraft}
+                onConsumeExternalDraft={() => setExternalPaperDraft(null)}
+                onRequireGoogleSignIn={handleSignIn}
+                onOpenPreview={handleLaunchAppPreview}
+                onOpenVmFile={(p) => void handleSelectFile(p)}
+                onPaperSynthesized={refreshVmState}
+              />
+            )}
+
+            {activeTab === 'apps' && (
+              <AppStoreBuilderTab
+                catalog={appCatalog}
+                installedApps={installedApps}
+                initialSubMode={storeSubMode}
+                initialGitHubAppId={selectedGitHubAppId}
+                aiProvider={aiProvider}
+                aiModel={aiModel}
+                userApiKey={userApiKey}
+                githubToken={githubToken}
+                accentColor={accentColor}
+                onChangeGitHubToken={setGithubToken}
+                onOpenPreview={handleLaunchAppPreview}
+                onToggleMount={handleToggleMount}
+                onAppsRefreshed={refreshVmState}
+              />
+            )}
+
+            {activeTab === 'drive' && (
+              <DrivePickerTab
+                accessToken={googleAccessToken}
+                userEmail={user?.email || null}
+                accentColor={accentColor}
+                onConnectGoogleDrive={handleSignIn}
+                onImportedToVm={async () => {
+                  await refreshVmState();
+                }}
+                onSendToPaperNotebook={(title, text) => {
+                  setExternalPaperDraft({ title, text });
+                  setActiveTab('paper');
+                }}
+              />
+            )}
+
             {activeTab === 'studio' && (
               <StudioTab
                 config={selfUi}
@@ -742,7 +919,8 @@ export default function App() {
                 onRunAction={handleRunStudioAction}
                 onOpenFile={(p) => void handleSelectFile(p)}
                 onCreateServedPage={async (filename) => {
-                  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 64) || 'page.html';
+                  const safeName =
+                    filename.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 64) || 'page.html';
                   const template = `<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8" /><title>${safeName}</title></head>\n<body style="font-family:system-ui;background:#0b1120;color:#f1f5f9;padding:2rem;">\n  <h1>${safeName}</h1>\n  <p>Self-served live from /workspace/www/${safeName} inside LinuxVM.</p>\n</body>\n</html>\n`;
                   await writeVmFileApi(`/workspace/www/${safeName}`, template);
                   await refreshVmState();
@@ -834,7 +1012,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setPlatformSubTab('gas')}
-                    className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                       platformSubTab === 'gas'
                         ? 'bg-slate-800 text-white'
                         : 'text-slate-400 hover:text-slate-200'
@@ -845,7 +1023,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setPlatformSubTab('mcp')}
-                    className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`min-h-[40px] px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                       platformSubTab === 'mcp'
                         ? 'bg-slate-800 text-white'
                         : 'text-slate-400 hover:text-slate-200'
@@ -903,6 +1081,43 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {/* Mobile-First Fixed Bottom Thumb Dock (<md only, 56px tall, >=44px hitboxes) */}
+      <nav
+        aria-label="Primary OS navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-[#0F172A]/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5 z-30"
+      >
+        {PRIMARY_NAV.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              style={active ? { color: accentColor } : undefined}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                active ? '' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {item.icon}
+              <span>{item.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        user={user}
+        googleAccessToken={googleAccessToken}
+        aiProvider={aiProvider}
+        aiModel={aiModel}
+        accentColor={accentColor}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onNavigate={(dest) => setActiveTab(dest)}
+      />
     </div>
   );
 }

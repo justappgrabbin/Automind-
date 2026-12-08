@@ -2,9 +2,14 @@ import type {
   AiProviderId,
   AiProviderPreset,
   AutoMindRun,
+  CatalogAppItem,
   GasAppEntry,
   GasStateSpace,
+  GitHubAppFileEntry,
+  InstalledOsApp,
   McpLogEntry,
+  OsAppCategory,
+  PaperToCodeResult,
   SelfUiConfig,
   VmCommandResult,
   VmFsNode,
@@ -483,4 +488,161 @@ export function saveBrowserBookmarksApi(
     body: JSON.stringify({ bookmarks }),
   });
 }
+
+// =========================================================================
+// OS Apps, Games Store, Self-Builder, Paper-to-Code & GitHub App Editor API
+// =========================================================================
+
+export function fetchOsAppsApi(): Promise<{
+  apps: InstalledOsApp[];
+  catalog: CatalogAppItem[];
+  quota: VmQuota;
+}> {
+  return apiFetch('/api/os/apps');
+}
+
+export function installCatalogAppApi(slug: string): Promise<{
+  app: InstalledOsApp;
+  apps: InstalledOsApp[];
+  quota: VmQuota;
+  tree: VmFsNode[];
+}> {
+  return apiFetch('/api/os/install', {
+    method: 'POST',
+    body: JSON.stringify({ slug }),
+  });
+}
+
+export function toggleOsAppMountApi(
+  appId: string,
+  mountedOnHome: boolean
+): Promise<{ app: InstalledOsApp; apps: InstalledOsApp[] }> {
+  return apiFetch('/api/os/toggle-mount', {
+    method: 'POST',
+    body: JSON.stringify({ appId, mountedOnHome }),
+  });
+}
+
+export function uninstallOsAppApi(
+  appId: string
+): Promise<{ apps: InstalledOsApp[]; quota: VmQuota; tree: VmFsNode[] }> {
+  return apiFetch(`/api/os/apps/${encodeURIComponent(appId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function selfBuildOsAppApi(params: {
+  prompt: string;
+  name?: string;
+  category?: OsAppCategory;
+  provider: AiProviderId;
+  model: string;
+  userApiKey?: string;
+}): Promise<{ app: InstalledOsApp; apps: InstalledOsApp[]; quota: VmQuota; tree: VmFsNode[] }> {
+  return apiFetch('/api/os/self-build', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function aiEditInstalledAppApi(params: {
+  appId: string;
+  instruction: string;
+  relPath?: string;
+  provider: AiProviderId;
+  model: string;
+  userApiKey?: string;
+}): Promise<{
+  app: InstalledOsApp;
+  editedPath: string;
+  content: string;
+  apps: InstalledOsApp[];
+  quota: VmQuota;
+}> {
+  return apiFetch('/api/os/ai-edit', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function paperToCodeApi(params: {
+  url?: string;
+  text?: string;
+  title?: string;
+  provider: AiProviderId;
+  model: string;
+  userApiKey?: string;
+}): Promise<{
+  result: PaperToCodeResult;
+  apps: InstalledOsApp[];
+  quota: VmQuota;
+  tree: VmFsNode[];
+}> {
+  return apiFetch('/api/os/paper-to-code', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function installGitHubAppApi(params: {
+  repo: string;
+  branch?: string;
+  token?: string;
+}): Promise<{
+  app: InstalledOsApp;
+  apps: InstalledOsApp[];
+  cloneOutput: string;
+  quota: VmQuota;
+  tree: VmFsNode[];
+}> {
+  return apiFetch('/api/os/github-install', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export function listInstalledAppFilesApi(
+  appId: string
+): Promise<{ app: InstalledOsApp; files: GitHubAppFileEntry[] }> {
+  return apiFetch(`/api/os/apps/${encodeURIComponent(appId)}/files`);
+}
+
+export function readInstalledAppFileApi(
+  appId: string,
+  relPath: string
+): Promise<{ path: string; relPath: string; content: string; size: number }> {
+  return apiFetch(
+    `/api/os/apps/${encodeURIComponent(appId)}/file?path=${encodeURIComponent(relPath)}`
+  );
+}
+
+export function saveInstalledAppFileApi(
+  appId: string,
+  relPath: string,
+  content: string
+): Promise<{ path: string; relPath: string; quota: VmQuota; apps: InstalledOsApp[] }> {
+  return apiFetch(`/api/os/apps/${encodeURIComponent(appId)}/file`, {
+    method: 'PUT',
+    body: JSON.stringify({ relPath, content }),
+  });
+}
+
+export function commitGitHubAppFileApi(params: {
+  appId: string;
+  relPath: string;
+  content: string;
+  commitMessage: string;
+  token: string;
+}): Promise<{ commitSha: string; htmlUrl: string; relPath: string }> {
+  return apiFetch(`/api/os/apps/${encodeURIComponent(params.appId)}/github-commit`, {
+    method: 'POST',
+    body: JSON.stringify({
+      relPath: params.relPath,
+      content: params.content,
+      commitMessage: params.commitMessage,
+      token: params.token,
+    }),
+  });
+}
+
 

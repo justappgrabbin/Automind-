@@ -41,7 +41,22 @@ import {
   type BrowserBookmark,
 } from './server/browserEngine.ts';
 import { checkGitHubUpdates, pullSelfUiFromGitHub, pushSelfUiToGitHub } from './server/githubSync.ts';
-import type { AiProviderId, GasAppEntry } from './src/types/linuxvm.ts';
+import {
+  aiEditInstalledApp,
+  commitGitHubAppFile,
+  installCatalogApp,
+  installGitHubApp,
+  listCatalogApps,
+  listGitHubAppFiles,
+  listInstalledOsApps,
+  readInstalledAppFile,
+  saveInstalledAppFile,
+  selfBuildOsApp,
+  synthesizePaperToCode,
+  toggleAppHomeMount,
+  uninstallOsApp,
+} from './server/osAppsEngine.ts';
+import type { AiProviderId, GasAppEntry, OsAppCategory } from './src/types/linuxvm.ts';
 
 const PORT = 3000;
 const isProd = process.env.NODE_ENV === 'production';
@@ -650,6 +665,221 @@ async function startServer() {
       }
       const saved = saveBrowserBookmarks(bookmarks);
       res.json({ bookmarks: saved, quota: getVmQuota() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // =========================================================================
+  // 8c. LinuxVM OS Apps, Games, Self-Builder, Paper-to-Code & GitHub App Editor
+  // =========================================================================
+  app.get('/api/os/apps', requireWorkspaceAuth, (_req, res) => {
+    res.json({
+      apps: listInstalledOsApps(),
+      catalog: listCatalogApps(),
+      quota: getVmQuota(),
+    });
+  });
+
+  app.get('/api/os/catalog', requireWorkspaceAuth, (_req, res) => {
+    res.json({ catalog: listCatalogApps() });
+  });
+
+  app.post('/api/os/install', requireWorkspaceAuth, (req, res) => {
+    try {
+      const { slug } = req.body as { slug?: string };
+      if (!slug || typeof slug !== 'string') {
+        res.status(400).json({ error: 'Catalog app slug is required.' });
+        return;
+      }
+      const result = installCatalogApp(slug);
+      res.json({ ...result, quota: getVmQuota(), tree: listVmTree('/', 4) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/toggle-mount', requireWorkspaceAuth, (req, res) => {
+    try {
+      const { appId, mountedOnHome } = req.body as { appId?: string; mountedOnHome?: boolean };
+      if (!appId) {
+        res.status(400).json({ error: 'appId is required.' });
+        return;
+      }
+      const result = toggleAppHomeMount(appId, Boolean(mountedOnHome));
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/os/apps/:appId', requireWorkspaceAuth, (req, res) => {
+    try {
+      const result = uninstallOsApp(req.params.appId);
+      res.json({ ...result, quota: getVmQuota(), tree: listVmTree('/', 4) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/self-build', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { prompt, name, category, provider, model, userApiKey } = req.body as {
+        prompt?: string;
+        name?: string;
+        category?: OsAppCategory;
+        provider?: AiProviderId;
+        model?: string;
+        userApiKey?: string;
+      };
+      if (!prompt || typeof prompt !== 'string') {
+        res.status(400).json({ error: 'prompt is required to self-build an app.' });
+        return;
+      }
+      const result = await selfBuildOsApp({
+        prompt,
+        name,
+        category,
+        provider: provider || 'gemini',
+        model: model || 'gemini-4-hydrogen',
+        userApiKey,
+      });
+      res.json({ ...result, quota: getVmQuota(), tree: listVmTree('/', 4) });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/ai-edit', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { appId, instruction, relPath, provider, model, userApiKey } = req.body as {
+        appId?: string;
+        instruction?: string;
+        relPath?: string;
+        provider?: AiProviderId;
+        model?: string;
+        userApiKey?: string;
+      };
+      if (!appId || !instruction) {
+        res.status(400).json({ error: 'appId and instruction are required.' });
+        return;
+      }
+      const result = await aiEditInstalledApp({
+        appId,
+        instruction,
+        relPath,
+        provider: provider || 'gemini',
+        model: model || 'gemini-4-hydrogen',
+        userApiKey,
+      });
+      res.json({ ...result, apps: listInstalledOsApps(), quota: getVmQuota() });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/paper-to-code', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { url, text, title, provider, model, userApiKey } = req.body as {
+        url?: string;
+        text?: string;
+        title?: string;
+        provider?: AiProviderId;
+        model?: string;
+        userApiKey?: string;
+      };
+      const result = await synthesizePaperToCode({
+        url,
+        text,
+        title,
+        provider: provider || 'gemini',
+        model: model || 'gemini-4-hydrogen',
+        userApiKey,
+      });
+      res.json({
+        result,
+        apps: listInstalledOsApps(),
+        quota: getVmQuota(),
+        tree: listVmTree('/', 4),
+      });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/github-install', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { repo, branch, token } = req.body as {
+        repo?: string;
+        branch?: string;
+        token?: string;
+      };
+      if (!repo || typeof repo !== 'string') {
+        res.status(400).json({ error: 'GitHub repo (owner/repo) is required.' });
+        return;
+      }
+      const result = await installGitHubApp({ repo, branch, token });
+      res.json({ ...result, quota: getVmQuota(), tree: listVmTree('/', 4) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/os/apps/:appId/files', requireWorkspaceAuth, (req, res) => {
+    try {
+      res.json(listGitHubAppFiles(req.params.appId));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get('/api/os/apps/:appId/file', requireWorkspaceAuth, (req, res) => {
+    try {
+      const relPath = typeof req.query.path === 'string' ? req.query.path : '';
+      if (!relPath) {
+        res.status(400).json({ error: 'Missing path query parameter.' });
+        return;
+      }
+      res.json(readInstalledAppFile(req.params.appId, relPath));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.put('/api/os/apps/:appId/file', requireWorkspaceAuth, (req, res) => {
+    try {
+      const { relPath, content } = req.body as { relPath?: string; content?: string };
+      if (!relPath || typeof content !== 'string') {
+        res.status(400).json({ error: 'relPath and content are required.' });
+        return;
+      }
+      const result = saveInstalledAppFile(req.params.appId, relPath, content);
+      res.json({ ...result, apps: listInstalledOsApps() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/os/apps/:appId/github-commit', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { relPath, content, commitMessage, token } = req.body as {
+        relPath?: string;
+        content?: string;
+        commitMessage?: string;
+        token?: string;
+      };
+      if (!relPath || typeof content !== 'string' || !token) {
+        res.status(400).json({ error: 'relPath, content, and GitHub PAT token are required.' });
+        return;
+      }
+      const result = await commitGitHubAppFile({
+        appId: req.params.appId,
+        relPath,
+        content,
+        commitMessage: commitMessage || `Update ${relPath} from LinuxVM`,
+        token,
+      });
+      res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }

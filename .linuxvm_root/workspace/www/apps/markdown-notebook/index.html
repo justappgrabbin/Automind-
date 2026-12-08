@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Notebook Pad — LinuxVM</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #0B1120; color: #F1F5F9; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; }
+  header { padding: 12px 16px; background: #111827; border-bottom: 1px solid #1E293B; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 6px; }
+  button { min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #334155; background: #1E293B; color: #E2E8F0; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button.active { background: #3B82F6; border-color: #3B82F6; color: #FFF; }
+  main { flex: 1; display: grid; grid-template-columns: 1fr; }
+  @media (min-width: 720px) { main.split { grid-template-columns: 1fr 1fr; } }
+  textarea { width: 100%; height: calc(100vh - 66px); border: none; outline: none; resize: none; background: #090E1A; color: #E2E8F0; padding: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; line-height: 1.65; }
+  .preview { padding: 18px 22px; overflow-y: auto; height: calc(100vh - 66px); border-left: 1px solid #1E293B; line-height: 1.7; }
+  .preview h1, .preview h2, .preview h3 { color: #FFF; margin-top: 1.1em; }
+  .preview code { background: #1E293B; padding: 2px 6px; border-radius: 6px; font-family: ui-monospace, monospace; font-size: 0.9em; color: #93C5FD; }
+  .preview pre { background: #090E1A; border: 1px solid #1E293B; padding: 12px; border-radius: 10px; overflow-x: auto; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <strong style="font-size:15px">Notebook Pad</strong>
+  <div class="tabs">
+    <button id="mEdit" class="active">Write</button>
+    <button id="mPrev">Preview</button>
+    <button id="mSplit">Split</button>
+    <button id="btnCopy">Copy MD</button>
+  </div>
+</header>
+<main id="main">
+  <textarea id="ed"># Field Notebook
+
+Capture quick notes, experiment logs, and formulas inside LinuxVM.
+
+## Ideas
+- Test AutoMind paper-to-code synthesis
+- Build a custom canvas mini-game from the Home Screen
+- Sync live edits directly to GitHub
+</textarea>
+  <div id="pv" class="preview hidden"></div>
+</main>
+<script>
+const ed = document.getElementById('ed'), pv = document.getElementById('pv'), main = document.getElementById('main');
+const btns = { edit: document.getElementById('mEdit'), prev: document.getElementById('mPrev'), split: document.getElementById('mSplit') };
+
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function renderMd(md) {
+  return md.split('\n').map(line => {
+    const t = esc(line);
+    if (t.startsWith('### ')) return '<h3>' + t.slice(4) + '</h3>';
+    if (t.startsWith('## ')) return '<h2>' + t.slice(3) + '</h2>';
+    if (t.startsWith('# ')) return '<h1>' + t.slice(2) + '</h1>';
+    if (t.startsWith('- ')) return '<div>• ' + t.slice(2) + '</div>';
+    if (!t.trim()) return '<br/>';
+    return '<p>' + t.replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>';
+  }).join('');
+}
+
+function setMode(m) {
+  Object.values(btns).forEach(b => b.classList.remove('active'));
+  btns[m].classList.add('active');
+  main.classList.toggle('split', m === 'split');
+  ed.classList.toggle('hidden', m === 'prev');
+  pv.classList.toggle('hidden', m === 'edit');
+  pv.innerHTML = renderMd(ed.value);
+}
+
+ed.addEventListener('input', () => { pv.innerHTML = renderMd(ed.value); });
+btns.edit.onclick = () => setMode('edit');
+btns.prev.onclick = () => setMode('prev');
+btns.split.onclick = () => setMode('split');
+document.getElementById('btnCopy').onclick = () => navigator.clipboard && navigator.clipboard.writeText(ed.value);
+pv.innerHTML = renderMd(ed.value);
+</script>
+</body>
+</html>

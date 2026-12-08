@@ -169,3 +169,59 @@ export interface McpLogEntry {
   status: 'ok' | 'error';
   summary: string;
 }
+
+export type OsAppCategory = 'game' | 'app' | 'paper' | 'github' | 'self-built';
+export type OsAppEntryType = 'web' | 'github_repo' | 'paper_code';
+
+export interface InstalledOsApp {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: OsAppCategory;
+  icon: string;
+  accentColor: string;
+  entryType: OsAppEntryType;
+  serveUrl: string;
+  workspacePath: string;
+  repoDir?: string;
+  mountedOnHome: boolean;
+  githubRepo?: string;
+  githubBranch?: string;
+  hasWebBundle?: boolean;
+  paperUrl?: string;
+  pythonPath?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CatalogAppItem {
+  slug: string;
+  name: string;
+  description: string;
+  category: 'game' | 'app';
+  icon: string;
+  accentColor: string;
+  controlsHint: string;
+}
+
+export interface PaperToCodeResult {
+  title: string;
+  slug: string;
+  sourceUrl?: string;
+  summary: string;
+  keyAlgorithmSteps: string[];
+  pythonPath: string;
+  pythonCode: string;
+  executionStdout: string;
+  executionStderr: string;
+  executionExitCode: number;
+  app: InstalledOsApp;
+}
+
+export interface GitHubAppFileEntry {
+  path: string;
+  size: number;
+  type: 'file' | 'directory';
+}
+
