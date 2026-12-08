@@ -18,6 +18,7 @@ import { AppStoreBuilderTab } from './components/AppStoreBuilderTab';
 import { BrowserTab } from './components/BrowserTab';
 import { DrivePickerTab } from './components/DrivePickerTab';
 import { GasRegistryTab } from './components/GasRegistryTab';
+import { HardwareVmTab } from './components/HardwareVmTab';
 import { HomeScreenTab, type OsDestination } from './components/HomeScreenTab';
 import { McpGitHubTab } from './components/McpGitHubTab';
 import { PaperToCodeTab } from './components/PaperToCodeTab';
@@ -103,6 +104,7 @@ const PRIMARY_NAV: Array<{
 ];
 
 const SECONDARY_LABELS: Partial<Record<OsDestination, string>> = {
+  hwvm: 'Hardware x86 VM (WASM)',
   terminal: 'Linux Shell & Editor',
   browser: 'LinuxVM Browser',
   studio: 'Live Studio UI',
@@ -828,8 +830,28 @@ export default function App() {
                 aiProvider={aiProvider}
                 aiModel={aiModel}
                 onLaunchAppPreview={handleLaunchAppPreview}
-                onNavigate={(dest) => setActiveTab(dest)}
+                onNavigate={(dest) => {
+                  if (dest === 'mcp') {
+                    setPlatformSubTab('mcp');
+                    setActiveTab('platform');
+                  } else {
+                    setActiveTab(dest);
+                  }
+                }}
                 onQuickSelfBuild={handleQuickSelfBuild}
+              />
+            )}
+
+            {activeTab === 'hwvm' && (
+              <HardwareVmTab
+                accentColor={accentColor}
+                onExitToHome={() => setActiveTab('home')}
+                onCloneQemuWasm={async () => {
+                  setActiveTab('terminal');
+                  await handleExecuteCommand(
+                    'git clone --depth 1 https://github.com/ktock/qemu-wasm.git /workspace/qemu-wasm'
+                  );
+                }}
               />
             )}
 
@@ -1064,6 +1086,7 @@ export default function App() {
                       await refreshVmState();
                       return res.result;
                     }}
+                    onWorkspaceChanged={refreshVmState}
                     githubConfig={githubConfig}
                     githubToken={githubToken}
                     onChangeGitHubConfig={(patch) =>

@@ -15,6 +15,7 @@ import {
   HardDrive,
   LayoutGrid,
   Loader2,
+  Plug,
   Plus,
   Sparkles,
   Store,
@@ -26,6 +27,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 export type OsDestination =
   | 'home'
+  | 'hwvm'
   | 'preview'
   | 'paper'
   | 'apps'
@@ -34,6 +36,7 @@ export type OsDestination =
   | 'browser'
   | 'studio'
   | 'ai'
+  | 'mcp'
   | 'platform';
 
 interface HomeScreenTabProps {
@@ -79,6 +82,20 @@ const SYSTEM_TILES: Array<{
   icon: React.ReactNode;
   color: string;
 }> = [
+  {
+    id: 'hwvm',
+    label: 'x86 Hardware VM',
+    subtitle: 'Linux 6.8 · BIOS · ISO',
+    icon: <Cpu className="w-6 h-6" />,
+    color: '#2563eb',
+  },
+  {
+    id: 'mcp',
+    label: 'MCP Server',
+    subtitle: 'Local & Remote Hub',
+    icon: <Plug className="w-6 h-6" />,
+    color: '#059669',
+  },
   {
     id: 'preview',
     label: 'App Preview',

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { McpLogEntry } from '../src/types/linuxvm.ts';
 import { navigateBrowserUrl } from './browserEngine.ts';
 import { listInstalledOsApps, selfBuildOsApp } from './osAppsEngine.ts';
@@ -15,13 +17,36 @@ import {
   writeVmFile,
 } from './vmEngine.ts';
 
-// Ephemeral secure Bearer token generated in memory unless LINUXVM_MCP_TOKEN is provided via env
-let activeMcpToken: string =
-  process.env.LINUXVM_MCP_TOKEN && process.env.LINUXVM_MCP_TOKEN.trim().length >= 16
-    ? process.env.LINUXVM_MCP_TOKEN.trim()
-    : `lvm_mcp_${crypto.randomBytes(24).toString('hex')}`;
+const TOKEN_STORE_DIR = path.resolve(process.cwd(), '.linuxvm_state');
+const TOKEN_STORE_FILE = path.join(TOKEN_STORE_DIR, 'mcp_token.secret');
+
+function loadOrCreateMcpToken(): string {
+  if (process.env.LINUXVM_MCP_TOKEN && process.env.LINUXVM_MCP_TOKEN.trim().length >= 16) {
+    return process.env.LINUXVM_MCP_TOKEN.trim();
+  }
+  try {
+    if (fs.existsSync(TOKEN_STORE_FILE)) {
+      const saved = fs.readFileSync(TOKEN_STORE_FILE, 'utf8').trim();
+      if (saved.length >= 16) return saved;
+    }
+  } catch {
+    // ignore read failure and generate fresh token
+  }
+  const fresh = `lvm_mcp_${crypto.randomBytes(24).toString('hex')}`;
+  try {
+    fs.mkdirSync(TOKEN_STORE_DIR, { recursive: true });
+    fs.writeFileSync(TOKEN_STORE_FILE, fresh, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // ignore persist failure on read-only fs
+  }
+  return fresh;
+}
+
+// Persistent Bearer token (env override -> local secret file -> generated)
+let activeMcpToken: string = loadOrCreateMcpToken();
 
 const mcpLogs: McpLogEntry[] = [];
+const activeSessions = new Set<string>();
 
 function recordMcpLog(entry: Omit<McpLogEntry, 'id' | 'timestamp'>): void {
   mcpLogs.unshift({
@@ -29,7 +54,7 @@ function recordMcpLog(entry: Omit<McpLogEntry, 'id' | 'timestamp'>): void {
     timestamp: new Date().toISOString(),
     ...entry,
   });
-  if (mcpLogs.length > 50) mcpLogs.pop();
+  if (mcpLogs.length > 60) mcpLogs.pop();
 }
 
 export function getActiveMcpToken(): string {
@@ -38,10 +63,16 @@ export function getActiveMcpToken(): string {
 
 export function rotateMcpToken(): string {
   activeMcpToken = `lvm_mcp_${crypto.randomBytes(24).toString('hex')}`;
+  try {
+    fs.mkdirSync(TOKEN_STORE_DIR, { recursive: true });
+    fs.writeFileSync(TOKEN_STORE_FILE, activeMcpToken, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // ignore
+  }
   recordMcpLog({
     method: 'system/rotate_token',
     status: 'ok',
-    summary: 'MCP Bearer token rotated.',
+    summary: 'MCP Bearer token rotated & saved.',
   });
   return activeMcpToken;
 }
@@ -50,13 +81,37 @@ export function getMcpLogs(): McpLogEntry[] {
   return mcpLogs;
 }
 
-export function verifyMcpBearerToken(authHeader: string | undefined): boolean {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
-  const provided = authHeader.slice('Bearer '.length).trim();
+export function createMcpSession(): string {
+  const id = crypto.randomUUID();
+  activeSessions.add(id);
+  return id;
+}
+
+export function deleteMcpSession(sessionId: string | undefined): boolean {
+  if (!sessionId) return false;
+  return activeSessions.delete(sessionId);
+}
+
+export function verifyMcpAuth(
+  authHeader: string | undefined,
+  queryToken?: string
+): boolean {
+  let provided = '';
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    provided = authHeader.slice('Bearer '.length).trim();
+  } else if (queryToken && typeof queryToken === 'string') {
+    provided = queryToken.trim();
+  }
+  if (!provided) return false;
   const expectedBuf = Buffer.from(activeMcpToken, 'utf8');
   const providedBuf = Buffer.from(provided, 'utf8');
   if (expectedBuf.length !== providedBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+// Backwards-compatible alias
+export function verifyMcpBearerToken(authHeader: string | undefined): boolean {
+  return verifyMcpAuth(authHeader);
 }
 
 export const MCP_TOOLS = [
@@ -347,73 +402,123 @@ export async function invokeMcpTool(
   }
 }
 
-export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, unknown>> {
+export interface McpRpcHandleResult {
+  isNotification: boolean;
+  isInitialize?: boolean;
+  payload: Record<string, unknown> | null;
+}
+
+export async function handleMcpJsonRpcDetailed(body: unknown): Promise<McpRpcHandleResult> {
   if (!body || typeof body !== 'object') {
     return {
-      jsonrpc: '2.0',
-      id: null,
-      error: { code: -32600, message: 'Invalid JSON-RPC request.' },
+      isNotification: false,
+      payload: {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Invalid JSON-RPC request.' },
+      },
     };
   }
-  const req = body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+  const req = body as {
+    jsonrpc?: string;
+    id?: string | number | null;
+    method?: string;
+    params?: Record<string, unknown>;
+  };
+  const hasId = Object.prototype.hasOwnProperty.call(req, 'id') && req.id !== undefined;
   const id = req.id ?? null;
   const method = req.method || '';
 
+  // JSON-RPC notifications have no id and MUST NOT return a response body over Streamable HTTP
+  if (!hasId || method.startsWith('notifications/')) {
+    if (method === 'notifications/initialized') {
+      recordMcpLog({ method, status: 'ok', summary: 'Client confirmed MCP session initialized.' });
+    }
+    return {
+      isNotification: true,
+      payload: null,
+    };
+  }
+
   try {
     if (method === 'initialize') {
-      recordMcpLog({ method, status: 'ok', summary: 'MCP client initialized session.' });
+      const clientProtocol =
+        typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '2025-03-26';
+      recordMcpLog({ method, status: 'ok', summary: `MCP client initialized (${clientProtocol}).` });
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: '2025-03-26',
-          capabilities: {
-            tools: { listChanged: true },
-            resources: { listChanged: true },
-          },
-          serverInfo: {
-            name: 'linuxvm-mcp-server',
-            version: '1.0.0',
+        isNotification: false,
+        isInitialize: true,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: clientProtocol,
+            capabilities: {
+              tools: { listChanged: true },
+              resources: { listChanged: true },
+              prompts: { listChanged: false },
+            },
+            serverInfo: {
+              name: 'linuxvm-mcp-server',
+              version: '1.1.0',
+            },
           },
         },
       };
     }
 
-    if (method === 'notifications/initialized' || method === 'ping') {
-      return { jsonrpc: '2.0', id, result: {} };
+    if (method === 'ping') {
+      return { isNotification: false, payload: { jsonrpc: '2.0', id, result: {} } };
     }
 
     if (method === 'tools/list') {
       recordMcpLog({ method, status: 'ok', summary: `Listed ${MCP_TOOLS.length} MCP tools.` });
       return {
-        jsonrpc: '2.0',
-        id,
-        result: { tools: MCP_TOOLS },
+        isNotification: false,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: { tools: MCP_TOOLS },
+        },
+      };
+    }
+
+    if (method === 'prompts/list') {
+      return {
+        isNotification: false,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: { prompts: [] },
+        },
       };
     }
 
     if (method === 'resources/list') {
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          resources: [
-            {
-              uri: 'linuxvm:///workspace/self_ui.json',
-              name: 'Studio Self UI',
-              mimeType: 'application/json',
-            },
-            {
-              uri: 'linuxvm:///etc/gas/state_space.json',
-              name: 'GAS State Space',
-              mimeType: 'application/json',
-            },
-            {
-              uri: 'linuxvm:///etc/gas/registry.json',
-              name: 'GAS Registry',
-              mimeType: 'application/json',
-            },
-          ],
+        isNotification: false,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            resources: [
+              {
+                uri: 'linuxvm:///workspace/self_ui.json',
+                name: 'Studio Self UI',
+                mimeType: 'application/json',
+              },
+              {
+                uri: 'linuxvm:///etc/gas/state_space.json',
+                name: 'GAS State Space',
+                mimeType: 'application/json',
+              },
+              {
+                uri: 'linuxvm:///etc/gas/registry.json',
+                name: 'GAS Registry',
+                mimeType: 'application/json',
+              },
+            ],
+          },
         },
       };
     }
@@ -423,10 +528,13 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
       const virtPath = uri.replace(/^linuxvm:\/\//, '');
       const file = readVmFile(virtPath);
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          contents: [{ uri, mimeType: 'application/json', text: file.content }],
+        isNotification: false,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            contents: [{ uri, mimeType: 'application/json', text: file.content }],
+          },
         },
       };
     }
@@ -442,19 +550,25 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
         summary: `Executed ${toolName}`,
       });
       return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
-          structuredContent: data,
+        isNotification: false,
+        payload: {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+            structuredContent: data,
+          },
         },
       };
     }
 
     return {
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Method not found: ${method}` },
+      isNotification: false,
+      payload: {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${method}` },
+      },
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -465,9 +579,111 @@ export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, un
       summary: msg,
     });
     return {
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32000, message: msg },
+      isNotification: false,
+      payload: {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32000, message: msg },
+      },
     };
   }
+}
+
+export async function handleMcpJsonRpc(body: unknown): Promise<Record<string, unknown>> {
+  const res = await handleMcpJsonRpcDetailed(body);
+  return res.payload || { jsonrpc: '2.0', id: null, result: {} };
+}
+
+/**
+ * Generates a zero-dependency Node.js 18+ local stdio MCP server bridge script.
+ * Works with Claude Desktop, Cursor, Windsurf, VS Code, or any stdio MCP client.
+ * Connects over HTTP/HTTPS to either a remote LinuxVM URL or local http://localhost:3000/mcp.
+ */
+export function buildStdioBridgeScript(defaultEndpointUrl: string): string {
+  return `#!/usr/bin/env node
+/**
+ * LinuxVM Local Stdio-to-HTTP MCP Bridge
+ * Zero-dependency Node.js 18+ script for Claude Desktop, Cursor, Windsurf & local MCP clients.
+ *
+ * Usage:
+ *   LINUXVM_MCP_URL="${defaultEndpointUrl}" \\
+ *   LINUXVM_MCP_TOKEN="<YOUR_TOKEN>" \\
+ *   node linuxvm-mcp-stdio.mjs
+ */
+
+import readline from 'node:readline';
+
+const ENDPOINT = process.env.LINUXVM_MCP_URL || ${JSON.stringify(defaultEndpointUrl)};
+const TOKEN = process.env.LINUXVM_MCP_TOKEN || '';
+
+if (!TOKEN) {
+  process.stderr.write('[linuxvm-mcp] Warning: LINUXVM_MCP_TOKEN is empty. Set it in your MCP client env.\\n');
+}
+
+let sessionId = null;
+
+const rl = readline.createInterface({
+  input: process.stdin,
+  crlfDelay: Infinity,
+});
+
+rl.on('line', async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+
+  try {
+    const headers = {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream',
+    };
+    if (TOKEN) headers['Authorization'] = \`Bearer \${TOKEN}\`;
+    if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+
+    const res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(parsed),
+    });
+
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) sessionId = sid;
+
+    if (res.status === 202) return;
+
+    const text = await res.text();
+    if (!text.trim()) return;
+
+    // Handle SSE or JSON responses cleanly
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('text/event-stream')) {
+      for (const chunk of text.split('\\n')) {
+        if (chunk.startsWith('data:')) {
+          const dataStr = chunk.slice(5).trim();
+          if (dataStr) process.stdout.write(dataStr + '\\n');
+        }
+      }
+    } else {
+      process.stdout.write(text.trim() + '\\n');
+    }
+  } catch (err) {
+    if (parsed && parsed.id !== undefined) {
+      const errResp = {
+        jsonrpc: '2.0',
+        id: parsed.id,
+        error: {
+          code: -32000,
+          message: err instanceof Error ? err.message : String(err),
+        },
+      };
+      process.stdout.write(JSON.stringify(errResp) + '\\n');
+    }
+  }
+});
+`;
 }

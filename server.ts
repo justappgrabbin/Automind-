@@ -25,14 +25,25 @@ import {
   writeVmFile,
 } from './server/vmEngine.ts';
 import {
+  buildStdioBridgeScript,
+  createMcpSession,
+  deleteMcpSession,
   getActiveMcpToken,
   getMcpLogs,
-  handleMcpJsonRpc,
+  handleMcpJsonRpcDetailed,
   invokeMcpTool,
   MCP_TOOLS,
   rotateMcpToken,
-  verifyMcpBearerToken,
+  verifyMcpAuth,
 } from './server/mcpServer.ts';
+import {
+  callExternalMcpTool,
+  connectExternalMcpServer,
+  createStarterLocalMcpServer,
+  deleteExternalMcpServer,
+  listExternalMcpServers,
+  type ExternalMcpMode,
+} from './server/mcpClientManager.ts';
 import { aiEditSelfUi, callOutboundAi, runAutoMindWorkflow } from './server/aiRouter.ts';
 import {
   navigateBrowserUrl,
@@ -101,7 +112,7 @@ function requireWorkspaceAuth(
     return;
   }
   const token = authHeader.slice('Bearer '.length).trim();
-  if (!activeWorkspaceSessions.has(token) && !verifyMcpBearerToken(authHeader)) {
+  if (!activeWorkspaceSessions.has(token) && !verifyMcpAuth(authHeader)) {
     res.status(401).json({ error: 'Invalid or expired workspace session token.' });
     return;
   }
@@ -231,27 +242,80 @@ async function startServer() {
   });
 
   // =========================================================================
-  // 2. Built-in Internet-Accessible HTTP MCP Server (/mcp)
-  //    Strictly protected by MCP Bearer Token (timingSafeEqual)
+  // 2. Built-in Local & Remote MCP Server (/mcp Streamable HTTP + /mcp/sse)
+  //    CORS-enabled & strictly protected by persistent Bearer Token
   // =========================================================================
+  const mcpSseStreams = new Map<string, express.Response>();
+
+  const applyMcpCors = (res: express.Response) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version'
+    );
+    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+  };
+
+  app.options(['/mcp', '/mcp/sse', '/mcp/messages'], (_req, res) => {
+    applyMcpCors(res);
+    res.status(204).end();
+  });
+
   app.get('/mcp', (req, res) => {
-    if (!verifyMcpBearerToken(req.headers.authorization)) {
+    applyMcpCors(res);
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+    if (!verifyMcpAuth(req.headers.authorization, queryToken)) {
       res.status(401).json({
         error: 'Unauthorized. Provide Authorization: Bearer <LINUXVM_MCP_TOKEN>.',
       });
       return;
     }
+
+    // Streamable HTTP optional SSE notification channel when client sends Accept: text/event-stream
+    if ((req.headers.accept || '').includes('text/event-stream')) {
+      const sessionId =
+        (typeof req.headers['mcp-session-id'] === 'string' && req.headers['mcp-session-id']) ||
+        createMcpSession();
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'Mcp-Session-Id': sessionId,
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Mcp-Session-Id',
+      });
+      res.write(`: linuxvm-mcp-streamable-sse connected (${sessionId})\n\n`);
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch {
+          clearInterval(keepAlive);
+        }
+      }, 25_000);
+      req.on('close', () => {
+        clearInterval(keepAlive);
+      });
+      return;
+    }
+
     res.json({
       name: 'linuxvm-mcp-server',
-      version: '1.0.0',
-      protocol: 'MCP JSON-RPC 2.0 over Streamable HTTP',
-      endpoint: '/mcp',
+      version: '1.1.0',
+      protocol: 'MCP JSON-RPC 2.0 (Streamable HTTP 2025-03-26 & Legacy HTTP+SSE)',
+      endpoints: {
+        streamableHttp: '/mcp',
+        legacySse: '/mcp/sse',
+        legacyMessages: '/mcp/messages',
+      },
       tools: MCP_TOOLS,
     });
   });
 
   app.post('/mcp', async (req, res) => {
-    if (!verifyMcpBearerToken(req.headers.authorization)) {
+    applyMcpCors(res);
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+    if (!verifyMcpAuth(req.headers.authorization, queryToken)) {
       res.status(401).json({
         jsonrpc: '2.0',
         id: null,
@@ -259,8 +323,112 @@ async function startServer() {
       });
       return;
     }
-    const response = await handleMcpJsonRpc(req.body);
-    res.json(response);
+
+    // Support JSON-RPC batch arrays or single messages
+    if (Array.isArray(req.body)) {
+      const outputs: Record<string, unknown>[] = [];
+      let assignedSession: string | null = null;
+      for (const item of req.body) {
+        const result = await handleMcpJsonRpcDetailed(item);
+        if (result.isInitialize) {
+          assignedSession = createMcpSession();
+        }
+        if (!result.isNotification && result.payload) {
+          outputs.push(result.payload);
+        }
+      }
+      if (assignedSession) res.setHeader('Mcp-Session-Id', assignedSession);
+      if (outputs.length === 0) {
+        res.status(202).end();
+        return;
+      }
+      res.json(outputs);
+      return;
+    }
+
+    const handled = await handleMcpJsonRpcDetailed(req.body);
+    if (handled.isInitialize) {
+      const sid = createMcpSession();
+      res.setHeader('Mcp-Session-Id', sid);
+    } else if (typeof req.headers['mcp-session-id'] === 'string') {
+      res.setHeader('Mcp-Session-Id', req.headers['mcp-session-id']);
+    }
+
+    if (handled.isNotification || !handled.payload) {
+      res.status(202).end();
+      return;
+    }
+    res.json(handled.payload);
+  });
+
+  app.delete('/mcp', (req, res) => {
+    applyMcpCors(res);
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+    if (!verifyMcpAuth(req.headers.authorization, queryToken)) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const sid = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'] : undefined;
+    deleteMcpSession(sid);
+    res.json({ ok: true });
+  });
+
+  // Legacy MCP HTTP+SSE Transport (/mcp/sse + /mcp/messages) for SSE-only clients
+  app.get('/mcp/sse', (req, res) => {
+    applyMcpCors(res);
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+    if (!verifyMcpAuth(req.headers.authorization, queryToken)) {
+      res.status(401).json({ error: 'Unauthorized. Provide Authorization: Bearer <token> or ?token=.' });
+      return;
+    }
+    const sessionId = createMcpSession();
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'Access-Control-Allow-Origin': '*',
+    });
+    mcpSseStreams.set(sessionId, res);
+    const postPath = queryToken
+      ? `/mcp/messages?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(queryToken)}`
+      : `/mcp/messages?sessionId=${encodeURIComponent(sessionId)}`;
+    res.write(`event: endpoint\ndata: ${postPath}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      mcpSseStreams.delete(sessionId);
+      deleteMcpSession(sessionId);
+    });
+  });
+
+  app.post('/mcp/messages', async (req, res) => {
+    applyMcpCors(res);
+    const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+    if (!verifyMcpAuth(req.headers.authorization, queryToken)) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : '';
+    const sseRes = mcpSseStreams.get(sessionId);
+    const handled = await handleMcpJsonRpcDetailed(req.body);
+    if (sseRes && !handled.isNotification && handled.payload) {
+      sseRes.write(`event: message\ndata: ${JSON.stringify(handled.payload)}\n\n`);
+      res.status(202).json({ ok: true });
+      return;
+    }
+    if (handled.isNotification || !handled.payload) {
+      res.status(202).end();
+      return;
+    }
+    res.json(handled.payload);
   });
 
   // =========================================================================
@@ -453,13 +621,16 @@ async function startServer() {
   });
 
   // =========================================================================
-  // 6. MCP Admin & Test Harness Routes (/api/mcp/*)
+  // 6. MCP Admin, Self-Test, Local Stdio Bridge & Outbound Client Hub (/api/mcp/*)
   // =========================================================================
   app.get('/api/mcp/config', requireWorkspaceAuth, (req, res) => {
-    const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
-    const mcpUrl = `${baseUrl.replace(/\/+$/, '')}/mcp`;
+    const rawBase = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const cleanBase = rawBase.replace(/\/+$/, '');
     res.json({
-      endpointUrl: mcpUrl,
+      endpointUrl: `${cleanBase}/mcp`,
+      sseEndpointUrl: `${cleanBase}/mcp/sse`,
+      localEndpointUrl: `http://localhost:${PORT}/mcp`,
+      localSseEndpointUrl: `http://localhost:${PORT}/mcp/sse`,
       bearerToken: getActiveMcpToken(),
       tools: MCP_TOOLS,
       logs: getMcpLogs(),
@@ -485,6 +656,209 @@ async function startServer() {
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  app.get('/api/mcp/download-stdio', requireWorkspaceAuth, (req, res) => {
+    const target = req.query.target === 'local' ? 'local' : 'remote';
+    const rawBase = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+    const defaultUrl =
+      target === 'local' ? `http://localhost:${PORT}/mcp` : `${rawBase.replace(/\/+$/, '')}/mcp`;
+    const script = buildStdioBridgeScript(defaultUrl);
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="linuxvm-mcp-stdio.mjs"');
+    res.send(script);
+  });
+
+  app.post('/api/mcp/write-stdio-workspace', requireWorkspaceAuth, (req, res) => {
+    try {
+      const rawBase = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      const target = req.body?.target === 'local' ? 'local' : 'remote';
+      const defaultUrl =
+        target === 'local' ? `http://localhost:${PORT}/mcp` : `${rawBase.replace(/\/+$/, '')}/mcp`;
+      const script = buildStdioBridgeScript(defaultUrl);
+      const written = writeVmFile('/workspace/mcp/linuxvm-mcp-stdio.mjs', script, 'system');
+      res.json({ path: written.path, quota: getVmQuota() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/mcp/self-test', requireWorkspaceAuth, async (_req, res) => {
+    const started = Date.now();
+    const localUrl = `http://127.0.0.1:${PORT}/mcp`;
+    const token = getActiveMcpToken();
+    const steps: Array<{ step: string; ok: boolean; detail: string; ms: number }> = [];
+    try {
+      const t1 = Date.now();
+      const initRes = await fetch(localUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'linuxvm-self-test', version: '1.0.0' },
+          },
+        }),
+      });
+      const sessionId = initRes.headers.get('mcp-session-id') || '';
+      const initJson = (await initRes.json()) as { result?: { serverInfo?: { name?: string; version?: string } } };
+      steps.push({
+        step: 'POST /mcp (initialize)',
+        ok: initRes.ok && Boolean(initJson.result?.serverInfo?.name),
+        detail: `${initJson.result?.serverInfo?.name || 'unknown'} v${initJson.result?.serverInfo?.version || '?'} · Session ${sessionId.slice(0, 8)}`,
+        ms: Date.now() - t1,
+      });
+
+      const t2 = Date.now();
+      const notifRes = await fetch(localUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      });
+      steps.push({
+        step: 'POST /mcp (notifications/initialized)',
+        ok: notifRes.status === 202,
+        detail: `HTTP ${notifRes.status} Accepted`,
+        ms: Date.now() - t2,
+      });
+
+      const t3 = Date.now();
+      const listRes = await fetch(localUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+      });
+      const listJson = (await listRes.json()) as { result?: { tools?: unknown[] } };
+      const toolCount = Array.isArray(listJson.result?.tools) ? listJson.result.tools.length : 0;
+      steps.push({
+        step: 'POST /mcp (tools/list)',
+        ok: listRes.ok && toolCount > 0,
+        detail: `Discovered ${toolCount} MCP tools`,
+        ms: Date.now() - t3,
+      });
+
+      const t4 = Date.now();
+      const callRes = await fetch(localUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'vm_inspect', arguments: { path: '/workspace' } },
+        }),
+      });
+      const callJson = (await callRes.json()) as { result?: { content?: unknown[] } };
+      steps.push({
+        step: 'POST /mcp (tools/call vm_inspect)',
+        ok: callRes.ok && Array.isArray(callJson.result?.content),
+        detail: 'Returned live LinuxVM quota & workspace tree',
+        ms: Date.now() - t4,
+      });
+
+      res.json({
+        ok: steps.every((s) => s.ok),
+        totalMs: Date.now() - started,
+        steps,
+        logs: getMcpLogs(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        steps,
+      });
+    }
+  });
+
+  // Outbound Local (stdio / localhost HTTP) & Remote (HTTPS Streamable HTTP) MCP Servers Hub
+  app.get('/api/mcp/servers', requireWorkspaceAuth, (_req, res) => {
+    res.json({ servers: listExternalMcpServers() });
+  });
+
+  app.post('/api/mcp/servers/connect', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { id, name, mode, url, command, args, authToken } = req.body as {
+        id?: string;
+        name?: string;
+        mode?: ExternalMcpMode;
+        url?: string;
+        command?: string;
+        args?: string[];
+        authToken?: string;
+      };
+      if (!name || !mode) {
+        res.status(400).json({ error: 'Server name and mode (remote_http | local_http | local_stdio) are required.' });
+        return;
+      }
+      const server = await connectExternalMcpServer({
+        id,
+        name,
+        mode,
+        url,
+        command,
+        args,
+        authToken,
+      });
+      res.json({ server, servers: listExternalMcpServers() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/mcp/servers/starter-local', requireWorkspaceAuth, async (_req, res) => {
+    try {
+      const server = await createStarterLocalMcpServer();
+      res.json({ server, servers: listExternalMcpServers(), quota: getVmQuota() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post('/api/mcp/servers/:id/call', requireWorkspaceAuth, async (req, res) => {
+    try {
+      const { toolName, arguments: toolArgs } = req.body as {
+        toolName?: string;
+        arguments?: Record<string, unknown>;
+      };
+      if (!toolName) {
+        res.status(400).json({ error: 'toolName is required.' });
+        return;
+      }
+      const result = await callExternalMcpTool({
+        serverId: req.params.id,
+        toolName,
+        arguments: toolArgs || {},
+      });
+      res.json({ result });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/mcp/servers/:id', requireWorkspaceAuth, (req, res) => {
+    deleteExternalMcpServer(req.params.id);
+    res.json({ servers: listExternalMcpServers() });
   });
 
   // =========================================================================
@@ -886,9 +1260,29 @@ async function startServer() {
   });
 
   // =========================================================================
-  // 9. Vite Dev Middleware / Standalone Production Self-Serving Assets
+  // 9. Hardware VM Static Assets (/v86/*) + Vite Dev / Production Self-Serving
   // =========================================================================
   const distDir = path.resolve(process.cwd(), 'dist');
+  const publicV86Dir = path.resolve(process.cwd(), 'public', 'v86');
+  const distV86Dir = path.resolve(distDir, 'v86');
+  const v86StaticDir = fs.existsSync(publicV86Dir) ? publicV86Dir : distV86Dir;
+  if (fs.existsSync(v86StaticDir)) {
+    app.use(
+      '/v86',
+      express.static(v86StaticDir, {
+        fallthrough: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
+          } else if (filePath.endsWith('.bin') || filePath.endsWith('.img')) {
+            res.setHeader('Content-Type', 'application/octet-stream');
+          }
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        },
+      })
+    );
+  }
+
   const serveProductionDist = isProd || !fs.existsSync(path.resolve(process.cwd(), 'vite.config.ts'));
 
   if (!serveProductionDist) {

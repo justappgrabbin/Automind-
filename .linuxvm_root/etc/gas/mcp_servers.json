@@ -1,0 +1,12 @@
+[
+  {
+    "id": "starter-local-stdio-mcp",
+    "name": "Workspace Local Stdio MCP",
+    "mode": "local_stdio",
+    "command": "node",
+    "args": [
+      "/workspace/mcp/local-demo-mcp.mjs"
+    ],
+    "updatedAt": "2026-12-08T13:36:29.598Z"
+  }
+]

@@ -223,9 +223,37 @@ export function syncGasAppsToVmApi(
 
 export interface McpConfigPayload {
   endpointUrl: string;
+  sseEndpointUrl?: string;
+  localEndpointUrl?: string;
+  localSseEndpointUrl?: string;
   bearerToken: string;
   tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
   logs: McpLogEntry[];
+}
+
+export interface McpSelfTestResult {
+  ok: boolean;
+  totalMs?: number;
+  error?: string;
+  steps: Array<{ step: string; ok: boolean; detail: string; ms: number }>;
+  logs?: McpLogEntry[];
+}
+
+export type ExternalMcpMode = 'remote_http' | 'local_http' | 'local_stdio';
+
+export interface ExternalMcpServer {
+  id: string;
+  name: string;
+  mode: ExternalMcpMode;
+  url?: string;
+  command?: string;
+  args?: string[];
+  hasAuthToken?: boolean;
+  status: 'connected' | 'error' | 'idle';
+  lastError?: string;
+  serverInfo?: { name?: string; version?: string };
+  tools: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
+  updatedAt: string;
 }
 
 export function fetchMcpConfig(): Promise<McpConfigPayload> {
@@ -243,6 +271,76 @@ export function invokeMcpToolApi(
   return apiFetch('/api/mcp/invoke', {
     method: 'POST',
     body: JSON.stringify({ name, arguments: args }),
+  });
+}
+
+export function runMcpSelfTestApi(): Promise<McpSelfTestResult> {
+  return apiFetch('/api/mcp/self-test', { method: 'POST' });
+}
+
+export async function downloadMcpStdioBridgeApi(target: 'remote' | 'local'): Promise<string> {
+  const token = await ensureSessionToken();
+  const res = await fetch(`/api/mcp/download-stdio?target=${encodeURIComponent(target)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch stdio bridge script (${res.status}).`);
+  }
+  return await res.text();
+}
+
+export function writeMcpStdioToWorkspaceApi(
+  target: 'remote' | 'local'
+): Promise<{ path: string; quota: VmQuota }> {
+  return apiFetch('/api/mcp/write-stdio-workspace', {
+    method: 'POST',
+    body: JSON.stringify({ target }),
+  });
+}
+
+export function listExternalMcpServersApi(): Promise<{ servers: ExternalMcpServer[] }> {
+  return apiFetch('/api/mcp/servers');
+}
+
+export function connectExternalMcpServerApi(payload: {
+  id?: string;
+  name: string;
+  mode: ExternalMcpMode;
+  url?: string;
+  command?: string;
+  args?: string[];
+  authToken?: string;
+}): Promise<{ server: ExternalMcpServer; servers: ExternalMcpServer[] }> {
+  return apiFetch('/api/mcp/servers/connect', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createStarterLocalMcpApi(): Promise<{
+  server: ExternalMcpServer;
+  servers: ExternalMcpServer[];
+  quota: VmQuota;
+}> {
+  return apiFetch('/api/mcp/servers/starter-local', { method: 'POST' });
+}
+
+export function callExternalMcpToolApi(
+  serverId: string,
+  toolName: string,
+  args: Record<string, unknown>
+): Promise<{ result: unknown }> {
+  return apiFetch(`/api/mcp/servers/${encodeURIComponent(serverId)}/call`, {
+    method: 'POST',
+    body: JSON.stringify({ toolName, arguments: args }),
+  });
+}
+
+export function deleteExternalMcpServerApi(
+  serverId: string
+): Promise<{ servers: ExternalMcpServer[] }> {
+  return apiFetch(`/api/mcp/servers/${encodeURIComponent(serverId)}`, {
+    method: 'DELETE',
   });
 }
 
