@@ -1,0 +1,29 @@
+name: Firestore owner regression
+on:
+  pull_request:
+    paths:
+      - 'firestore.rules'
+      - 'firebase.emulator.json'
+      - 'tests/firestore/**'
+      - '.github/workflows/firestore-regression.yml'
+  push:
+    branches: [fix/owner-cloud-bootstrap]
+permissions:
+  contents: read
+jobs:
+  owner-bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install isolated test dependencies
+        run: npm install --prefix tests/firestore --no-audit --no-fund
+      - name: Run Firestore emulator regression
+        run: npm --prefix tests/firestore test

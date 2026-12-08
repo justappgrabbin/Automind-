@@ -149,8 +149,8 @@ service cloud.firestore {
       // Subcollection 1: GAS Ontological App Registry
       match /gasApps/{appId} {
         allow get: if isValidId(userId) && isValidId(appId) && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid
@@ -190,8 +190,8 @@ service cloud.firestore {
       // Subcollection 2: Cloud-Persisted Studio Snapshots (/workspace/self_ui.json)
       match /studioSnapshots/{snapshotId} {
         allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid
@@ -225,8 +225,8 @@ service cloud.firestore {
       // Subcollection 3: AutoMind Agent Run History (Append-Only Terminal Records)
       match /automindRuns/{runId} {
         allow get: if isValidId(userId) && isValidId(runId) && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && (resource == null || resource.data.ownerId == request.auth.uid);
 
         allow list: if isOwner(userId)
           && resource.data.ownerId == request.auth.uid
