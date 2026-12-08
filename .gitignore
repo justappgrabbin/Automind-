@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# runtime state generated when the server runs
+.linuxvm_state/
+dev-dist/
