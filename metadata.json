@@ -1,0 +1,6 @@
+{
+  "name": "LinuxVM",
+  "description": "Internet-accessible Linux virtual machine workspace, AutoMind AI agent hub, HTTP MCP server, GAS ontological registry, and live self-editable Studio platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

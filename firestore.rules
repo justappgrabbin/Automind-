@@ -1,0 +1,251 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Primitive Hardened Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGasApp(data) {
+      return data.keys().hasAll([
+          'id', 'domain', 'appSlug', 'name', 'description',
+          'ontologicalAddress', 'mountPath', 'routeEndpoint', 'repoUrl',
+          'capabilities', 'status', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'domain', 'appSlug', 'name', 'description',
+          'ontologicalAddress', 'mountPath', 'routeEndpoint', 'repoUrl',
+          'capabilities', 'status', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.domain is string && data.domain.size() >= 1 && data.domain.size() <= 40 && data.domain.matches('^[a-z0-9\\-]+$')
+        && data.appSlug is string && data.appSlug.size() >= 1 && data.appSlug.size() <= 40 && data.appSlug.matches('^[a-z0-9\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 300
+        && data.ontologicalAddress is string && data.ontologicalAddress.size() >= 8 && data.ontologicalAddress.size() <= 120
+        && data.ontologicalAddress.matches('^gas://[a-z0-9\\-]+/[a-z0-9\\-]+@v[0-9]+$')
+        && data.mountPath is string && data.mountPath.size() >= 10 && data.mountPath.size() <= 160
+        && data.mountPath.matches('^/mnt/gas/[a-z0-9\\-]+/[a-z0-9\\-]+/ontology\\.json$')
+        && data.routeEndpoint is string && data.routeEndpoint.size() <= 160
+        && data.repoUrl is string && data.repoUrl.size() <= 240
+        && data.capabilities is list && data.capabilities.size() <= 10
+        && (data.capabilities.size() == 0 || (data.capabilities[0] is string && data.capabilities[0].size() <= 48))
+        && data.status is string && data.status in ['registered', 'mounted', 'routed', 'suspended']
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudioSnapshot(data) {
+      return data.keys().hasAll([
+          'schemaVersion', 'title', 'subtitle', 'accentColor', 'layoutMode',
+          'widgets', 'actions', 'updatedBy', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'schemaVersion', 'title', 'subtitle', 'accentColor', 'layoutMode',
+          'widgets', 'actions', 'updatedBy', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.schemaVersion is string && data.schemaVersion.size() <= 24
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 320
+        && data.accentColor is string && data.accentColor.size() == 7 && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.layoutMode is string && data.layoutMode in ['grid', 'split', 'compact']
+        && data.widgets is list && data.widgets.size() <= 16
+        && (data.widgets.size() == 0 || data.widgets[0] is map)
+        && data.actions is list && data.actions.size() <= 12
+        && (data.actions.size() == 0 || data.actions[0] is map)
+        && data.updatedBy is string && data.updatedBy in ['system', 'user', 'ai', 'mcp', 'github']
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutoMindRun(data) {
+      return data.keys().hasAll([
+          'goal', 'provider', 'model', 'status', 'summary', 'artifactPath', 'ownerId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'goal', 'provider', 'model', 'status', 'summary', 'artifactPath', 'ownerId', 'createdAt'
+        ])
+        && data.goal is string && data.goal.size() >= 1 && data.goal.size() <= 500
+        && data.provider is string && data.provider in ['gemini', 'openai', 'openrouter', 'groq', 'ollama', 'lmstudio']
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 120
+        && data.status is string && data.status in ['completed', 'failed']
+        && data.summary is string && data.summary.size() <= 600
+        && data.artifactPath is string && data.artifactPath.size() <= 180
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules (Auth -> Static Validation -> Relational Gate)
+    // =========================================================================
+    match /users/{userId} {
+      // Strictly owner-only read to protect email PII
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if false;
+
+      // Subcollection 1: GAS Ontological App Registry
+      match /gasApps/{appId} {
+        allow get: if isValidId(userId) && isValidId(appId) && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isValidId(userId) && isValidId(appId)
+          && isOwner(userId)
+          && isValidGasApp(incoming())
+          && incoming().id == appId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(appId)
+          && isOwner(userId)
+          && isValidGasApp(incoming())
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Edit Metadata & Routing
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'routeEndpoint', 'repoUrl', 'capabilities', 'status', 'updatedAt'
+            ]) ||
+            // Action: Update Mount Status Only
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(appId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Subcollection 2: Cloud-Persisted Studio Snapshots (/workspace/self_ui.json)
+      match /studioSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId)
+          && isValidStudioSnapshot(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId)
+          && isValidStudioSnapshot(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'schemaVersion', 'title', 'subtitle', 'accentColor', 'layoutMode',
+            'widgets', 'actions', 'updatedBy', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(snapshotId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+
+      // Subcollection 3: AutoMind Agent Run History (Append-Only Terminal Records)
+      match /automindRuns/{runId} {
+        allow get: if isValidId(userId) && isValidId(runId) && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && parentUserExists(userId);
+
+        allow create: if isValidId(userId) && isValidId(runId)
+          && isOwner(userId)
+          && isValidAutoMindRun(incoming())
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        // Terminal run audit records are immutable once written
+        allow update: if false;
+
+        allow delete: if isValidId(userId) && isValidId(runId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && parentUserExists(userId);
+      }
+    }
+  }
+}

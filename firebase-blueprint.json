@@ -1,0 +1,256 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-only user profile document serving as the relational parent gate for LinuxVM cloud collections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "GasApp": {
+      "title": "GasApp",
+      "description": "Generative Address System (GAS) ontological app entry mounted inside /mnt/gas/<domain>/<appSlug>/ontology.json.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "appSlug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ontologicalAddress": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 120,
+          "pattern": "^gas://[a-z0-9\\-]+/[a-z0-9\\-]+@v[0-9]+$"
+        },
+        "mountPath": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 160,
+          "pattern": "^/mnt/gas/[a-z0-9\\-]+/[a-z0-9\\-]+/ontology\\.json$"
+        },
+        "routeEndpoint": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "repoUrl": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "capabilities": {
+          "type": "array",
+          "description": "Up to 10 capability identifiers."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["registered", "mounted", "routed", "suspended"]
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "domain",
+        "appSlug",
+        "name",
+        "description",
+        "ontologicalAddress",
+        "mountPath",
+        "routeEndpoint",
+        "repoUrl",
+        "capabilities",
+        "status",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudioSnapshot": {
+      "title": "StudioSnapshot",
+      "description": "Cloud-persisted live Studio UI layout corresponding to /workspace/self_ui.json.",
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "layoutMode": {
+          "type": "string",
+          "enum": ["grid", "split", "compact"]
+        },
+        "widgets": {
+          "type": "array",
+          "description": "Up to 16 Studio widget definitions."
+        },
+        "actions": {
+          "type": "array",
+          "description": "Up to 12 executable Studio action buttons."
+        },
+        "updatedBy": {
+          "type": "string",
+          "enum": ["system", "user", "ai", "mcp", "github"]
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "title",
+        "subtitle",
+        "accentColor",
+        "layoutMode",
+        "widgets",
+        "actions",
+        "updatedBy",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AutoMindRunRecord": {
+      "title": "AutoMindRunRecord",
+      "description": "Persisted execution summary of a 3-stage AutoMind agent workflow.",
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["gemini", "openai", "openrouter", "groq", "ollama", "lmstudio"]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "failed"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "artifactPath": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["goal", "provider", "model", "status", "summary", "artifactPath", "ownerId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document and parent Master Gate for user-scoped LinuxVM state."
+    },
+    "/users/{userId}/gasApps/{appId}": {
+      "schema": { "$ref": "#/entities/GasApp" },
+      "description": "Cloud-persisted Generative Address System (GAS) ontological apps synced with /mnt/gas and /etc/gas/registry.json."
+    },
+    "/users/{userId}/studioSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/StudioSnapshot" },
+      "description": "Cloud-persisted Studio UI configuration snapshots synced with /workspace/self_ui.json."
+    },
+    "/users/{userId}/automindRuns/{runId}": {
+      "schema": { "$ref": "#/entities/AutoMindRunRecord" },
+      "description": "Cloud history of 3-stage AutoMind agent workflow runs."
+    }
+  }
+}
