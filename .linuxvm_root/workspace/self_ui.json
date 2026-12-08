@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0.0",
+  "title": "LinuxVM Studio",
+  "subtitle": "Live self-editable control surface rendered directly from /workspace/self_ui.json. Modify via Studio editor, AI prompts, GitHub sync, or external MCP agents.",
+  "accentColor": "#3b82f6",
+  "layoutMode": "grid",
+  "widgets": [
+    {
+      "id": "w-automind",
+      "title": "AutoMind Agent Runtime",
+      "description": "Dedicated Linux workspace prepared for zjunlp/AutoMind repository & 3-stage synthesis.",
+      "kind": "automind_status",
+      "gasAddress": "gas://ai/automind@v1",
+      "value": "Ready to clone",
+      "unit": "Python 3 + Git"
+    },
+    {
+      "id": "w-kernel",
+      "title": "Kernel & Sandbox",
+      "description": "Live Linux gVisor container confined to /workspace with real POSIX toolchain.",
+      "kind": "command_output",
+      "command": "uname -sr",
+      "value": "Linux 6.18.44-fc-v1362",
+      "unit": "x64"
+    },
+    {
+      "id": "w-gas-space",
+      "title": "GAS Ontological Namespace",
+      "description": "Mounted state space rooted at /mnt/gas and indexed in /etc/gas/state_space.json.",
+      "kind": "ontology_card",
+      "gasAddress": "gas://system/studio@v1",
+      "value": "2 Mounted",
+      "unit": "/mnt/gas"
+    },
+    {
+      "id": "w-notes",
+      "title": "Editable Workspace Manifest",
+      "description": "Core editable system configuration paths synced across VM, MCP, and GitHub.",
+      "kind": "notes",
+      "body": "/workspace/self_ui.json\n/etc/gas/state_space.json\n/etc/gas/registry.json\n/mnt/gas/ai/automind/ontology.json"
+    }
+  ],
+  "actions": [
+    {
+      "id": "act-clone-automind",
+      "label": "Clone zjunlp/AutoMind",
+      "description": "Clone https://github.com/zjunlp/AutoMind.git into /workspace/AutoMind using real git.",
+      "type": "vm_command",
+      "payload": "git clone --depth 1 https://github.com/zjunlp/AutoMind.git /workspace/AutoMind",
+      "variant": "primary"
+    },
+    {
+      "id": "act-run-harness",
+      "label": "Run AutoMind Check",
+      "description": "Execute /workspace/automind_runner.py inside the Linux VM Python 3 runtime.",
+      "type": "vm_command",
+      "payload": "python3 /workspace/automind_runner.py",
+      "variant": "secondary"
+    },
+    {
+      "id": "act-mcp-inspect",
+      "label": "Invoke MCP vm_inspect",
+      "description": "Call the built-in MCP tool vm_inspect to audit quota, files, and mounted ontologies.",
+      "type": "mcp_tool",
+      "payload": "{\"name\":\"vm_inspect\",\"arguments\":{\"path\":\"/workspace\"}}",
+      "variant": "secondary"
+    },
+    {
+      "id": "act-ai-enhance",
+      "label": "AI: Add Disk Audit Card",
+      "description": "Ask the selected AI model to live-edit /workspace/self_ui.json and add a disk usage widget.",
+      "type": "ai_prompt",
+      "payload": "Add a new command_output widget titled \"Workspace Disk Audit\" that runs \"du -sh /workspace\" and add an action button to list files in /workspace/AutoMind.",
+      "variant": "secondary"
+    }
+  ],
+  "updatedAt": "2026-12-08T13:54:54.081Z",
+  "updatedBy": "system"
+}

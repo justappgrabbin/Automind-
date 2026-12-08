@@ -1,0 +1,24 @@
+{
+  "version": "1.0.0",
+  "namespace": "gas://linuxvm",
+  "mountRoot": "/mnt/gas",
+  "updatedAt": "2026-12-08T13:54:54.139Z",
+  "nodes": [
+    {
+      "address": "gas://ai/automind@v1",
+      "mountPath": "/mnt/gas/ai/automind/ontology.json",
+      "routeEndpoint": "/api/ai/automind/run",
+      "status": "routed",
+      "domain": "ai",
+      "appSlug": "automind"
+    },
+    {
+      "address": "gas://system/studio@v1",
+      "mountPath": "/mnt/gas/system/studio/ontology.json",
+      "routeEndpoint": "/api/vm/self-ui",
+      "status": "mounted",
+      "domain": "system",
+      "appSlug": "studio"
+    }
+  ]
+}

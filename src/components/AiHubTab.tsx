@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FileCode2, Play, XCircle } from 'lucide-react';
 import { AI_PROVIDER_PRESETS } from '../lib/api';
-import type { CloudAutoMindRunItem } from '../lib/firebase';
+import type { CloudAutoMindRunItem } from '../lib/localAccount';
 import type { AiProviderId, AutoMindRun } from '../types/linuxvm';
 
 interface AiHubTabProps {

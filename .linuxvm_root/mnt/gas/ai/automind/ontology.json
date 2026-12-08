@@ -1,0 +1,18 @@
+{
+  "schema": "gas.ontology/v1",
+  "ontologicalAddress": "gas://ai/automind@v1",
+  "domain": "ai",
+  "appSlug": "automind",
+  "name": "AutoMind Data Science Agent",
+  "description": "Adaptive coding agent framework (zjunlp/AutoMind) with domain knowledge retrieval, tree search, and self-adaptive verification.",
+  "routeEndpoint": "/api/ai/automind/run",
+  "repoUrl": "https://github.com/zjunlp/AutoMind.git",
+  "capabilities": [
+    "knowledge-retrieval",
+    "tree-search",
+    "python-exec",
+    "self-adaptive-eval"
+  ],
+  "status": "routed",
+  "mountedAt": "2026-12-08T13:54:54.081Z"
+}

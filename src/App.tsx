@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, type User } from './lib/localAccount';
 import {
   ArrowLeft,
   Download,
@@ -70,7 +70,7 @@ import {
   signInWithGooglePopup,
   signOutUser,
   type CloudAutoMindRunItem,
-} from './lib/firebase';
+} from './lib/localAccount';
 import type {
   AiProviderId,
   CatalogAppItem,
@@ -100,7 +100,6 @@ const PRIMARY_NAV: Array<{
     icon: <FlaskConical className="w-5 h-5" />,
   },
   { id: 'apps', label: 'Apps', mobileLabel: 'Apps', icon: <Store className="w-5 h-5" /> },
-  { id: 'drive', label: 'Drive', mobileLabel: 'Drive', icon: <FolderOpen className="w-5 h-5" /> },
 ];
 
 const SECONDARY_LABELS: Partial<Record<OsDestination, string>> = {
@@ -164,10 +163,22 @@ export default function App() {
     null
   );
 
-  // BYO AI state (session memory only for userApiKey)
-  const [aiProvider, setAiProvider] = useState<AiProviderId>('gemini');
-  const [aiModel, setAiModel] = useState('gemini-4-hydrogen');
-  const [userApiKey, setUserApiKey] = useState('');
+  // BYO AI state (provider, model and key kept on this device so they survive reloads)
+  const readLocal = (k: string, d: string) => {
+    try { return localStorage.getItem(k) ?? d; } catch { return d; }
+  };
+  const [aiProvider, setAiProvider] = useState<AiProviderId>(
+    () => readLocal('automind.aiProvider', 'gemini') as AiProviderId
+  );
+  const [aiModel, setAiModel] = useState(() => readLocal('automind.aiModel', 'gemini-4-hydrogen'));
+  const [userApiKey, setUserApiKey] = useState(() => readLocal('automind.userApiKey', ''));
+  useEffect(() => {
+    try {
+      localStorage.setItem('automind.aiProvider', aiProvider);
+      localStorage.setItem('automind.aiModel', aiModel);
+      localStorage.setItem('automind.userApiKey', userApiKey);
+    } catch { /* storage unavailable */ }
+  }, [aiProvider, aiModel, userApiKey]);
   const [localEndpoint, setLocalEndpoint] = useState('');
   const [cloudAutoMindRuns, setCloudAutoMindRuns] = useState<CloudAutoMindRunItem[]>([]);
 

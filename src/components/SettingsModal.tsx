@@ -1,5 +1,5 @@
 import React from 'react';
-import type { User } from 'firebase/auth';
+import type { User } from '../lib/localAccount';
 import {
   Bot,
   CheckCircle2,

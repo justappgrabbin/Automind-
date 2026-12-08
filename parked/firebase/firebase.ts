@@ -23,8 +23,8 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
-import type { AutoMindRun, GasAppEntry, SelfUiConfig } from '../types/linuxvm';
+import firebaseConfig from './firebase-applet-config.json';
+import type { AutoMindRun, GasAppEntry, SelfUiConfig } from '../../src/types/linuxvm';
 
 const app = initializeApp(firebaseConfig);
 const firestoreDatabaseId =

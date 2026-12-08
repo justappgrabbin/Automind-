@@ -1,0 +1,17 @@
+{
+  "schema": "gas.ontology/v1",
+  "ontologicalAddress": "gas://system/studio@v1",
+  "domain": "system",
+  "appSlug": "studio",
+  "name": "LinuxVM Live Studio",
+  "description": "Self-editable declarative Studio UI surface backed by /workspace/self_ui.json.",
+  "routeEndpoint": "/api/vm/self-ui",
+  "repoUrl": "",
+  "capabilities": [
+    "live-ui-render",
+    "mcp-editable",
+    "github-sync"
+  ],
+  "status": "mounted",
+  "mountedAt": "2026-12-08T13:54:54.081Z"
+}
