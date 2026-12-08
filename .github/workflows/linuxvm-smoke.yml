@@ -1,0 +1,76 @@
+name: LinuxVM startup and MCP smoke test
+
+on:
+  push:
+    branches: [ci/linuxvm-startup-smoke]
+  pull_request:
+    paths:
+      - 'server.ts'
+      - 'server/**'
+      - 'src/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/linuxvm-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linuxvm-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LINUXVM_MCP_TOKEN: linuxvm_smoke_test_token_not_public
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing LinuxVM dependencies
+        run: npm install --include=dev --no-audit --no-fund
+      - name: Type-check existing code (diagnostic)
+        continue-on-error: true
+        run: npm run lint
+      - name: Build self-serving frontend
+        run: npm run build
+      - name: Start existing LinuxVM server and verify real MCP execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_ENV=production node --experimental-strip-types server.ts > /tmp/linuxvm-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; cat /tmp/linuxvm-server.log' EXIT
+          for n in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:3000/health -o /tmp/linuxvm-health.json; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then echo "LinuxVM process exited"; exit 1; fi
+            sleep 1
+          done
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const health = JSON.parse(fs.readFileSync('/tmp/linuxvm-health.json','utf8'));
+          assert.equal(health.status, 'ok');
+          assert.equal(health.selfServing, true);
+          console.log('HEALTH:', JSON.stringify({status:health.status,selfServing:health.selfServing,mode:health.mode}));
+          const url = 'http://127.0.0.1:3000/mcp';
+          const unauthorized = await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+          assert.equal(unauthorized.status,401);
+          const headers={'content-type':'application/json',authorization:'Bearer '+process.env.LINUXVM_MCP_TOKEN};
+          async function call(id,method,params={}) {
+            const response=await fetch(url,{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+            assert.equal(response.status,200,method+' HTTP');
+            const body=await response.json();
+            assert.equal(body.error,undefined,method+' JSONRPC error '+JSON.stringify(body.error));
+            return body.result;
+          }
+          await call(2,'initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'linuxvm-smoke',version:'1.0.0'}});
+          const listed=await call(3,'tools/list');
+          assert.ok(listed.tools.some(x=>x.name==='vm_exec'));
+          const executed=await call(4,'tools/call',{name:'vm_exec',arguments:{command:'uname -m'}});
+          const output=JSON.stringify(executed);
+          assert.match(output,/(x86_64|aarch64|arm64)/);
+          console.log('MCP real VM exec:',output.slice(0,800));
+          console.log('PASS LinuxVM self-serving HTTP and authenticated MCP execution');
+          NODE
